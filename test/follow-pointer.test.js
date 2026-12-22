@@ -6,7 +6,42 @@ const {
   buttonLabel,
   exactButton,
   initialFocus,
+  settlePanel,
 } = require("../app/local-target");
+
+test("Mac submission waits through an outgoing panel blur, never through new input or a new focus", async () => {
+  for (const change of [
+    "none",
+    "clicks",
+    "strokes",
+    "version",
+    "stuck",
+    "abort",
+  ]) {
+    const controller = new AbortController();
+    const state = { clicks: 1, strokes: 2, version: 3 };
+    let waits = 0;
+    let parked = false;
+    const result = settlePanel({
+      signal: controller.signal,
+      before: { ...state },
+      read: () => state,
+      focused: () => waits < 2 || change === "stuck",
+      park: () => {
+        parked = true;
+      },
+      wait: async () => {
+        waits++;
+        if (waits === 3 && change in state) state[change]++;
+        if (change === "abort") controller.abort();
+      },
+    });
+    if (change === "abort") await assert.rejects(result, /abort/i);
+    else assert.equal(await result, change === "none");
+    if (change === "none") assert(parked && waits >= 3);
+    if (change === "stuck") assert(!parked && waits < 12);
+  }
+});
 
 function setup() {
   const main = { id: 3, bounds: { x: 0, y: 0, width: 1512, height: 982 } };

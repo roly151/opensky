@@ -34,6 +34,15 @@ function reserve(config, save, now) {
   return { used: used + 1, limit };
 }
 
+function directQuestion(text) {
+  return (
+    /^what (?:number|word|text|label|colou?r|value|title|time|date) (?:is|appears|does) [^?!.\n]{1,100}\??$/i.test(
+      text.trim(),
+    ) &&
+    !/\b(?:then|and|compare|explain|click|type|open|select|press)\b/i.test(text)
+  );
+}
+
 class LocalFirst extends LocalVision {
   constructor(key, options, Transport) {
     super(
@@ -49,15 +58,7 @@ class LocalFirst extends LocalVision {
     // An explicit request to read one visible fact cannot send input. Let
     // Qwen see the image directly instead of first evicting its image cache
     // with a separate text-only classification.
-    if (
-      /^what (?:number|word|text|label|colou?r|value|title|time|date) (?:is|appears|does) [^?!.\n]{1,100}\??$/i.test(
-        text.trim(),
-      ) &&
-      !/\b(?:then|and|compare|explain|click|type|open|select|press)\b/i.test(
-        text,
-      )
-    )
-      return "question";
+    if (directQuestion(text)) return "question";
     const value = await this.complete(
       [
         {
@@ -168,4 +169,4 @@ class LocalFirst extends LocalVision {
     super.close();
   }
 }
-module.exports = { LocalFirst, active, meter, reserve, terra };
+module.exports = { LocalFirst, active, meter, reserve, terra, directQuestion };

@@ -24,6 +24,38 @@ const button = {
 };
 const view = (...controls) => ({ window: "private-window", controls });
 const noop = async () => {};
+
+test("only a settled change in the neighboring label can confirm a final native button", async () => {
+  for (const mode of [
+    "changed",
+    "unrelated",
+    "transient",
+    "typing",
+    "no label",
+    "more",
+  ]) {
+    const { guard, events } = setup();
+    const area = { x: 660, y: 380, width: 85, height: 40 };
+    guard.access.adapter.feedback = () => (mode === "no label" ? null : area);
+    const item = controlMap(view(button), bounds)[0];
+    await guard.select(item);
+    const before = await guard.before(click, noop);
+    let n = 0;
+    guard.read = async () =>
+      mode === "transient" && ++n > 1 ? "before" : "after";
+    guard.patchMatches = (a, b, s, box) =>
+      a === b || !box || box.x !== 550 || mode === "unrelated";
+    guard.clicks = () => 0;
+    guard.strokes = () => +(mode === "typing");
+    await guard.after(click, mode === "more", {
+      settle: true,
+      hand: { clicks: 0, strokes: 0, own: {} },
+      feedback: before.feedback,
+    });
+    assert.equal(guard.unverified, mode !== "changed", mode);
+    assert.equal(events.filter((e) => e === "press").length, 1);
+  }
+});
 function setup({
   snapshot = () => view(button),
   screen = [],

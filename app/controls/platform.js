@@ -71,6 +71,7 @@ function macAdapter(behindMarks = (read) => read()) {
     snapshot: (options) => hit("snapshot", options),
     matches: (options) => hit("matches", options),
     press: (options) => hit("press", options),
+    feedback: (options) => hit("feedback", options),
     focus: (options) => invoke("focus", options),
   };
 }

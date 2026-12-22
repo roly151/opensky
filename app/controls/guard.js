@@ -420,7 +420,7 @@ class Guard {
     const frame = await this.read();
     signal.throwIfAborted();
     if (!frame || hit([item], item.x, item.y) !== item) stale();
-    this.observation = { frame, map: [item] };
+    this.observation = { frame, map: [item], selected: item };
   }
   async point(text, language) {
     const target = pointTarget(text, language);
@@ -820,11 +820,21 @@ class Guard {
       if (ok === "unsent")
         return { frame, target: item.target, unanswered: true };
       // A timed-out activation may have succeeded. Never send a second click.
-      if (ok !== true)
+      if (ok !== true) {
+        this.blocked = true;
+        this.reason = "click";
         throw Error(
           "Paused · Couldn’t confirm this button. No second click was sent.",
         );
-      return { pressed: true, hands };
+      }
+      const feedback =
+        observation?.selected === item &&
+        !item.number &&
+        !background &&
+        this.access.adapter?.feedback
+          ? item.target
+          : undefined;
+      return { pressed: true, hands, ...(feedback && { feedback }) };
     }
     return before;
   }
@@ -952,7 +962,14 @@ class Guard {
   async after(
     step,
     more,
-    { arrived = false, settle = false, hand, target, checkTakeover } = {},
+    {
+      arrived = false,
+      settle = false,
+      hand,
+      target,
+      feedback,
+      checkTakeover,
+    } = {},
   ) {
     if (!mutates(step)) return "";
     this.newest = null;
@@ -1024,7 +1041,8 @@ class Guard {
       target.control.state === false;
     const turned = () => !this.patchMatches(earlier, frame, { action: "wait" });
     let at = null,
-      waiting = false;
+      waiting = false,
+      penultimate;
     if (
       settle &&
       (looking ||
@@ -1064,6 +1082,7 @@ class Guard {
         signal.throwIfAborted();
         const last = frame,
           from = at;
+        penultimate = last;
         [frame, at] = await Promise.all([next(), this.focused()]);
         signal.throwIfAborted();
         // A pane can bounce back at the end of a document. A field can
@@ -1097,6 +1116,39 @@ class Guard {
       }
     }
     signal.throwIfAborted();
+    // A single acknowledged native press may change a neighboring status
+    // label instead of the button. Require two stable views and the original
+    // visible label in the same window. Never authorize a dependent step.
+    if (
+      same &&
+      local &&
+      !more &&
+      feedback &&
+      penultimate &&
+      hand &&
+      earlier !== frame &&
+      earlier !== penultimate
+    ) {
+      const box = await this.access.run("feedback", feedback);
+      signal.throwIfAborted();
+      const bounds = this.bounds();
+      const area = box && bounds && place(box, bounds);
+      if (
+        area &&
+        area.x >= 0 &&
+        area.y >= 0 &&
+        area.x + area.w <= 1000 &&
+        area.y + area.h <= 1000 &&
+        hand.clicks != null &&
+        hand.strokes != null &&
+        hand.clicks === this.clicks() &&
+        hand.strokes === this.strokes() &&
+        this.patchMatches(penultimate, frame, step, area) &&
+        !this.patchMatches(earlier, penultimate, step, area) &&
+        !this.patchMatches(earlier, frame, step, area)
+      )
+        same = false;
+    }
     if (opening && hand?.atApp?.() === false) same = true;
     const captured = performance.now();
     const expected = expectedState(step, target?.control);

@@ -90,8 +90,12 @@ function fixture(t, { numbers = true } = {}) {
     },
     AXIsProcessTrusted: () => state.trusted,
     AXUIElementCreateSystemWide: () => retain(desktop),
-    AXUIElementSetMessagingTimeout: (el, seconds) =>
-      +(el === desktop || seconds > 0.04),
+    AXUIElementSetMessagingTimeout(el, seconds) {
+      if (el === desktop || seconds > 0.25) return 1;
+      if (seconds > 0.04) state.extended = el;
+      state.timeout = seconds;
+      return 0;
+    },
     AXUIElementGetPid(el, out) {
       out[0] = el.pid;
       return 0;
@@ -127,6 +131,7 @@ function fixture(t, { numbers = true } = {}) {
     AXUIElementCopyActionNames: (el, out) => put(out, el.actions),
     AXUIElementPerformAction(el, name) {
       state.performed.push([el, name]);
+      if (state.latency > state.timeout) return -25204;
       return state.result || 0;
     },
   };
@@ -148,6 +153,78 @@ function target(ax) {
   const { window, controls } = ax.snapshot();
   return { window, control: controls[0] };
 }
+
+test("a Mac button can acknowledge after the scan timeout, without a second press", (t) => {
+  for (const latency of [0.16, 0.7]) {
+    const ax = fixture(t);
+    ax.latency = latency;
+    const item = target(ax);
+    assert.equal(ax.matches(item), true);
+    assert.equal(ax.extended, undefined);
+    assert.equal(ax.press(item), latency < 0.25);
+    assert.equal(ax.extended, ax.button);
+    assert.equal(ax.press(item), false);
+    assert.equal(ax.performed.length, 1);
+  }
+});
+
+test("a named Mac press can recheck one adjacent static label without reading text", (t) => {
+  const ax = fixture(t);
+  const label = ax.add({ AXRole: "AXStaticText", AXValue: "private" });
+  const snap = ax.snapshot({ named: true });
+  const item = { window: snap.window, control: snap.controls[0] };
+  assert.equal(ax.press(item), true);
+  assert.deepEqual(ax.feedback(item), {
+    x: -650,
+    y: 75.5,
+    width: 80,
+    height: 30,
+  });
+  assert(
+    !ax.reads.some(
+      ({ el, keys }) =>
+        el === label &&
+        keys.some((k) => ["AXTitle", "AXDescription", "AXValue"].includes(k)),
+    ),
+  );
+  ax.overlay = ax.button;
+  assert.equal(ax.feedback(item), null);
+  ax.overlay = null;
+  ax.app.AXFocusedWindow = { ...ax.win };
+  assert.equal(ax.feedback(item), null);
+  assert.equal(ax.press(item), false);
+  assert.equal(ax.performed.length, 1);
+});
+
+test("no label feedback from ambiguous rows, failed presses or ordinary scans", (t) => {
+  for (const mode of [
+    "ambiguous",
+    "failed",
+    "ordinary",
+    "moved",
+    "other window",
+    "new snapshot",
+  ]) {
+    const ax = fixture(t);
+    const label = ax.add({ AXRole: "AXStaticText" });
+    if (mode === "ambiguous")
+      ax.add({
+        AXRole: "AXStaticText",
+        AXPosition: { kind: 1, pair: [-666, 78] },
+        AXSize: { kind: 2, pair: [12, 15] },
+      });
+    if (mode === "other window") label.AXWindow = { ...ax.win };
+    const snap = ax.snapshot({ named: mode !== "ordinary" });
+    const item = { window: snap.window, control: snap.controls[0] };
+    assert.equal(ax.feedback(item), null);
+    if (mode === "failed") ax.result = -25204;
+    assert.equal(ax.press(item), mode !== "failed");
+    if (mode === "moved") label.AXPosition.pair[0]++;
+    if (mode === "new snapshot") ax.snapshot({ named: true });
+    assert.equal(ax.feedback(item), null, mode);
+    assert.equal(ax.performed.length, 1);
+  }
+});
 
 test("macOS returns stable opaque IDs and absolute logical coordinates", (t) => {
   const ax = fixture(t);

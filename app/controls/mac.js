@@ -167,7 +167,10 @@ function createAdapter(lib) {
   }
   function drop() {
     if (!saved) return;
-    for (const { el } of saved.items) release(el);
+    for (const { el, label } of saved.items) {
+      release(el);
+      if (label) release(label.el);
+    }
     release(saved.win);
     saved = undefined;
   }
@@ -176,10 +179,11 @@ function createAdapter(lib) {
     target,
     press,
     { signal, at: anchor, named = false, ownWindows = [] } = {},
+    feedback = false,
   ) {
     const asking = target === "focus";
     const reading = target === null;
-    const fail = reading || asking ? null : false;
+    const fail = reading || asking || feedback ? null : false;
     const previousSnapshot = saved;
     const deadline = performance.now() + (reading ? 160 : 240);
     const owned = [],
@@ -334,6 +338,44 @@ function createAdapter(lib) {
         );
       }
 
+      // Keep only geometry and a local AX identity. Never request the
+      // contents of a status label or follow an editable field's children.
+      const labels = [];
+      function labelBox(el) {
+        const [parent, pos, size] = read(
+          el,
+          "AXWindow",
+          "AXPosition",
+          "AXSize",
+        );
+        return pid(parent) === owner && equal(win, parent) && bounds(pos, size);
+      }
+      function visibleLabel({ el, box }) {
+        const top = hitAt(box.x + box.width / 2, box.y + box.height / 2);
+        return top && equal(top, el);
+      }
+      if (feedback) {
+        const item = saved?.pressed;
+        if (
+          !current ||
+          !item?.label ||
+          saved.id !== target.window ||
+          !same(item.control, target.control)
+        )
+          return null;
+        const { el, box } = item.label;
+        const [kind, hidden] = read(el, "AXRole", "AXHidden");
+        if (string(kind) !== "AXStaticText" || flag(hidden)) return null;
+        const now = labelBox(el);
+        if (
+          !now ||
+          !Object.keys(box).every((k) => now[k] === box[k]) ||
+          !visibleLabel(item.label) ||
+          !stillFocused()
+        )
+          return null;
+        return box;
+      }
       function inspect(el, enqueue) {
         const processId = pid(el);
         if (processId && processId !== owner) return null;
@@ -350,6 +392,25 @@ function createAdapter(lib) {
         );
         const role = string(kind),
           subrole = string(sub);
+        if (
+          reading &&
+          named &&
+          !anchor &&
+          role === "AXStaticText" &&
+          !flag(hidden) &&
+          subrole !== "AXSecureTextField"
+        ) {
+          const box = labelBox(el);
+          if (
+            box &&
+            box.x >= rect.x &&
+            box.y >= rect.y &&
+            box.x + box.width <= rect.x + rect.width &&
+            box.y + box.height <= rect.y + rect.height
+          )
+            labels.push({ el, box });
+          return null;
+        }
         if (
           flag(hidden) ||
           flag(enabled) === false ||
@@ -437,9 +498,15 @@ function createAdapter(lib) {
           return false;
         // Preserve identity across a fresh snapshot, but never replay an
         // activation, including when the application fails to acknowledge it.
-        if (press) saved.used = true;
+        if (!press) return true;
+        saved.used = true;
+        // AppKit may animate the button before replying. Only the final
+        // activation gets a longer timeout, within the worker's 520 ms cap.
+        if (timeout(el, 0.25)) return false;
         check();
-        return !press || perform(el, action) === 0;
+        if (perform(el, action) !== 0) return false;
+        saved.pressed = item;
+        return true;
       }
 
       let truncated = false;
@@ -477,12 +544,35 @@ function createAdapter(lib) {
           control: { id: previous?.control.id ?? randomUUID(), ...data },
         });
       }
+      // An unchanged button may update a label immediately alongside it.
+      // Ignore ambiguous rows, overlays and labels outside this window.
+      if (labels.length && !truncated)
+        for (const item of items) {
+          const b = item.control;
+          if (b.role !== "button") continue;
+          const adjacent = labels.filter(({ box: r }) => {
+            const gap = Math.max(r.x - b.x - b.width, b.x - r.x - r.width);
+            return (
+              gap >= 0 &&
+              gap <= Math.min(120, 2 * b.height) &&
+              Math.abs(r.y + r.height / 2 - b.y - b.height / 2) <=
+                b.height / 2 &&
+              r.height <= 2 * b.height &&
+              r.width <= 360
+            );
+          });
+          if (adjacent.length === 1 && visibleLabel(adjacent[0]))
+            item.label = adjacent[0];
+        }
       if (!stillFocused()) return null;
       check();
       const id = current ? saved.id : randomUUID();
       drop();
       saved = { owner, id, win: retain(win), items };
-      for (const item of items) retain(item.el);
+      for (const item of items) {
+        retain(item.el);
+        if (item.label) retain(item.label.el);
+      }
       return {
         window: id,
         owner,
@@ -501,6 +591,7 @@ function createAdapter(lib) {
     snapshot: (options) => run(null, false, options),
     matches: (target) => run(target ?? {}, false, target ?? {}),
     press: (target) => run(target ?? {}, true, target ?? {}),
+    feedback: (target) => run(target ?? {}, false, target ?? {}, true),
     focus: (options) => run("focus", false, options),
     dispose,
   };

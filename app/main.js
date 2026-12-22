@@ -139,7 +139,12 @@ const {
 const { paste } = require("./paste");
 const { portalDisplay, portalSource, relaunchX11 } = require("./gnome");
 const { createShare, WorkScreen, PillFollower } = require("./share");
-const { buttonLabel, exactButton, initialFocus } = require("./local-target");
+const {
+  buttonLabel,
+  exactButton,
+  initialFocus,
+  settlePanel,
+} = require("./local-target");
 const { Login, LOGIN_FLAG } = require("./login");
 const {
   pointerMode,
@@ -1999,7 +2004,11 @@ async function keyboardTarget(signal, check, expected) {
 // can't wait for a cold reader, but an input must get a fresh answer. Pausing
 // immediately would close the new reader on every attempt to carry on.
 async function screenForInput(signal) {
-  if (mac && following() && performance.now() - handedBack < 500) {
+  if (
+    mac &&
+    (following() || localFirst.active(config)) &&
+    performance.now() - handedBack < 1200
+  ) {
     const version = barFocusVersion;
     const before = guard.hands();
     const window = frontWindow();
@@ -2288,6 +2297,7 @@ async function execute(steps, localOnly, resolveStep, checkCapture) {
         settle: true,
         hand,
         target: before.target,
+        feedback: before.feedback,
         // A Linux scroll belongs to the pane under the shared pointer.
         // Keep checking it while waiting for that pane to finish moving.
         checkTakeover: !ownPointer && a === "scroll" ? check : null,
@@ -3371,6 +3381,14 @@ async function run(input, command) {
     const keys = enterHeld ? driver.heldKeys?.() : [];
     let window, forced;
     const focusVersion = barFocusVersion;
+    const panelState = () => ({ ...guard.hands(), version: barFocusVersion });
+    const outgoing =
+      mac &&
+      !step &&
+      !saved &&
+      !windowOnly.active &&
+      localFirst.active(config) &&
+      panelState();
     // Wayland has no local control map. Don't open GNOME's screen-sharing
     // dialog just to report that a number command has no matching control.
     if (!localWorkflow && (command === undefined || !compositor))
@@ -3396,9 +3414,24 @@ async function run(input, command) {
       await windowOnly.verify();
       if (token !== epoch) return;
     }
-    // The panel can still be resigning focus when macOS delivers Enter.
-    // Wait only for that existing handoff, never past a new focus event.
-    if (
+    // Settle before arming the takeover monitor, even if the first blur
+    // looked synchronous. Stop and any new key or click still win.
+    if (outgoing) {
+      const released = await settlePanel({
+        signal: guard.signal,
+        before: outgoing,
+        read: panelState,
+        focused: () => bar.isDestroyed() || bar.isFocused(),
+        park: () => visibility.park(),
+        wait: delay,
+      });
+      if (token !== epoch) return;
+      if (!released || driver.typing() || driver.pressing())
+        throw Error("Paused · You took control");
+      // Keep Stop visible for requests that must be classified first.
+      if (!buttonLabel(input) && !localFirst.directQuestion(input))
+        visibility.restore();
+    } else if (
       following() &&
       !step &&
       !saved &&
