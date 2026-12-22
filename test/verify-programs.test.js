@@ -15,6 +15,7 @@ for (const [platform, key] of [
   ["win32", "win"],
 ]) {
   const folders = {
+    ...(platform === "darwin" && { vision: ["opensky-vision"] }),
     whisper: files(platform),
     llama: [program(platform), "LICENSE"],
   };
@@ -38,7 +39,7 @@ for (const [platform, key] of [
       fs.unlinkSync(stale);
       const needed = join(root, name, expected[0]);
       fs.unlinkSync(needed);
-      assert.throws(check, /Missing (?:whisper|llama) component/);
+      assert.throws(check, new RegExp(`Missing ${name} component`));
       fs.writeFileSync(needed, "fixture");
     }
     fs.writeFileSync(join(root, "whisper", model), "other");

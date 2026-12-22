@@ -25,6 +25,26 @@ const button = {
 const view = (...controls) => ({ window: "private-window", controls });
 const noop = async () => {};
 
+test("email review blocks input even when ordinary reviews are off", async () => {
+  for (const step of [
+    click,
+    { action: "type", text: "sample" },
+    { action: "press", text: "tab" },
+    { action: "press", text: "primary+enter" },
+  ]) {
+    const { guard, events } = setup({
+      reviewMode: () => "never",
+      allow: false,
+    });
+    await guard.observe("before");
+    await assert.rejects(
+      guard.before(step, noop, { requireReview: true, reviewKeys: true }),
+      /cancelled/,
+    );
+    assert.deepEqual(events, ["ask"]);
+  }
+});
+
 test("only a settled change in the neighboring label can confirm a final native button", async () => {
   for (const mode of [
     "changed",

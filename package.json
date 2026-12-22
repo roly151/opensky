@@ -10,10 +10,11 @@
     "start": "node scripts/start.js",
     "cli": "node bin/opensky-cli.js",
     "test": "node --test",
-    "pack:local": "electron-builder --mac --arm64 --dir --publish never --config.productName=\"Opensky Local\" --config.extraMetadata.productName=\"Opensky Local\" --config.appId=io.github.roly151.opensky.local --config.mac.identity=-",
+    "pack:local": "npm run vision && electron-builder --mac --arm64 --dir --publish never --config.productName=\"Opensky Local\" --config.extraMetadata.productName=\"Opensky Local\" --config.appId=io.github.roly151.opensky.local --config.mac.identity=-",
     "pack": "npm run servers && electron-builder --dir --config.appId=app.opensky.desktop.dev --config.mac.extendInfo.CFBundleDisplayName=\"Opensky Dev\"",
     "dist": "npm run servers && electron-builder",
-    "servers": "node scripts/whisper.js && node scripts/llama.js",
+    "servers": "node scripts/whisper.js && node scripts/llama.js && npm run vision",
+    "vision": "node scripts/build-vision.js",
     "whisper": "node scripts/whisper.js",
     "test:whisper": "node scripts/check-whisper.js",
     "test:llama": "node scripts/check-llama.js",
@@ -56,6 +57,13 @@
     },
     "mac": {
       "extraResources": [
+        {
+          "from": "vendor/vision/mac-${arch}",
+          "to": "vision",
+          "filter": [
+            "opensky-vision"
+          ]
+        },
         {
           "from": "vendor/whisper/mac-${arch}",
           "to": "whisper",

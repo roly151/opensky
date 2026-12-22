@@ -8,6 +8,7 @@ const { program } = require("../app/on-device");
 // nothing left over from an earlier build can ship.
 function verifyPrograms(root, platform, digest = modelDigest) {
   const folders = {
+    ...(platform === "darwin" && { vision: ["opensky-vision"] }),
     whisper: files(platform),
     llama: [program(platform), "LICENSE"],
   };

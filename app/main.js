@@ -92,6 +92,7 @@ const { useConnectorFolder, installConnector } = require("./connector");
 const codex = require("./codex");
 const { OnDevice } = require("./on-device");
 const localFirst = require("./local-first");
+const { createVision } = require("./vision");
 const { Setup } = require("./setup-window");
 const { Presence } = require("./presence");
 const { normalizeBaseUrl } = require("./gateway-url");
@@ -1541,6 +1542,8 @@ function cancel({ keepWarm = true } = {}) {
 }
 function stop(message = "", openingMicrophone = false) {
   const blocked = message && guard.blocked && guard.reason;
+  const noRetry =
+    message && localFirst.stoppedNotice(message, request?.email && acted);
   windowOnly.clear();
   candidate = undefined;
   forgetLesson();
@@ -1564,7 +1567,14 @@ function stop(message = "", openingMicrophone = false) {
   globalShortcut.unregister("Escape");
   // Reset would invalidate startVoice's pending microphone request.
   ui(openingMicrophone ? "release" : "reset");
-  if (blocked) {
+  if (noRetry) {
+    request = null;
+    end("notice", {
+      title: tr("Stopped"),
+      text: tr(noRetry),
+      right: { label: tr("OK"), act: "dismiss" },
+    });
+  } else if (blocked) {
     request = null;
     end("notice", unsure(tr, blocked, false));
   } else if (message) problem(message);
@@ -2245,7 +2255,8 @@ async function execute(steps, localOnly, resolveStep, checkCapture) {
     const before = localOnly
       ? {}
       : await guard.before(s, check, {
-          requireReview: !!resolveStep,
+          requireReview: !!resolveStep || !!request?.email,
+          reviewKeys: !!request?.email,
           background,
         });
     if (token !== epoch) throw Error("Cancelled");
@@ -2588,11 +2599,28 @@ function connect() {
     model: modelSettings(config, providerEnv)[mode],
     ...(mode === "custom" ? { baseUrl: config.customBaseUrl } : {}),
     ...(mode === "here" || localFirst.active(config)
-      ? { server: () => onDevice.start() }
+      ? {
+          server: () => onDevice.start(),
+          ...(mac && {
+            readScreen: createVision(packagedPrograms("vision"), nativeImage),
+          }),
+        }
       : {}),
     ...(localFirst.active(config)
       ? {
           beginSpeech: () => pickDisplay("speech"),
+          beginEmail: (text) => {
+            if (
+              !request ||
+              request.text !== text ||
+              request.readOnly ||
+              acted ||
+              !localFirst.active(config)
+            )
+              return false;
+            request.email = true;
+            return true;
+          },
           localButton: async (text, signal) => {
             if (!mac || windowOnly.active || request?.readOnly || lesson)
               return false;

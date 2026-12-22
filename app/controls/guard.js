@@ -566,7 +566,7 @@ class Guard {
   async before(
     step,
     check,
-    { requireReview = false, background = false } = {},
+    { requireReview = false, reviewKeys = false, background = false } = {},
   ) {
     const { signal, observation, capture } = this;
     this.cached = null;
@@ -634,7 +634,8 @@ class Guard {
         throw Error("Paused · That action had no visible effect.");
       }
     }
-    const review = needsReview(step, item);
+    const review =
+      needsReview(step, item) || (reviewKeys && step.action === "press");
     if (step.action === "move" && step.x != null && observation) {
       const now = await this.read();
       signal.throwIfAborted();

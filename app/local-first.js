@@ -1,4 +1,5 @@
 const LocalVision = require("./local-vision");
+const { screenQuery } = require("./vision");
 const { Subscription } = require("./codex");
 const { defaults } = require("./providers");
 const { validTerraLimit } = require("./options");
@@ -36,11 +37,31 @@ function reserve(config, save, now) {
 
 function directQuestion(text) {
   return (
-    /^what (?:number|word|text|label|colou?r|value|title|time|date) (?:is|appears|does) [^?!.\n]{1,100}\??$/i.test(
+    !!screenQuery(text) ||
+    (/^what (?:number|word|text|label|colou?r|value|title|time|date) (?:is|appears|does) [^?!.\n]{1,100}\??$/i.test(
       text.trim(),
     ) &&
-    !/\b(?:then|and|compare|explain|click|type|open|select|press)\b/i.test(text)
+      !/\b(?:then|and|compare|explain|click|type|open|select|press)\b/i.test(
+        text,
+      ))
   );
+}
+
+// Only direct English imperatives, never a model decision or screen text.
+// In particular, reading mail, drafting, and "how do I send" don't qualify.
+function sendEmail(text) {
+  const command = text
+    .trim()
+    .replace(/^(?:(?:can|could|will|would) you )?(?:please[ ,]+)?/i, "");
+  return /^(?:send (?:me |myself |us )?(?:(?:an?|the|this|that|my) )?e-?mail\b(?! (?:address|settings|password|account)\b)|e-?mail (?:me|myself|us|this to|that to)\b|e-?mail [^\s@]+@[^\s@]+\.[^\s@]+|send [^\s@]+@[^\s@]+\.[^\s@]+ an e-?mail\b)/i.test(
+    command,
+  );
+}
+
+function stoppedNotice(message, email) {
+  if (email) return "Email stopped. Check Sent and Drafts before trying again.";
+  if (/^Paused · (Qwen|Terra) repeated an action\./.test(message))
+    return "Blocked a repeat. Check the result, then ask for just the next step.";
 }
 
 class LocalFirst extends LocalVision {
@@ -55,6 +76,7 @@ class LocalFirst extends LocalVision {
   }
   // The initial complexity check receives only the user’s words.
   async classify(text, signal) {
+    if (sendEmail(text)) return "complex";
     // An explicit request to read one visible fact cannot send input. Let
     // Qwen see the image directly instead of first evicting its image cache
     // with a separate text-only classification.
@@ -101,9 +123,16 @@ class LocalFirst extends LocalVision {
   }
   async escalate(text, signal, onlyAnswer = false) {
     signal.throwIfAborted();
-    const { budget, ...callbacks } = this.options;
+    const { budget, beginEmail, ...callbacks } = this.options;
+    const email = !onlyAnswer && sendEmail(text);
     const { limit, used } = budget.read();
     if (!available({ used, limit })) {
+      if (email)
+        return this.done(
+          limit
+            ? "Email needs Terra. Today’s requests are used up. No email action taken."
+            : "Email needs Terra. It’s off in Your AI. No email action taken.",
+        );
       this.done(
         limit
           ? "Qwen needs help. Today’s Terra requests are used up."
@@ -111,8 +140,10 @@ class LocalFirst extends LocalVision {
       );
       return;
     }
-    this.status("Asking ChatGPT Terra…");
-    // Open Codex only after the local attempt. Use a new ephemeral thread
+    if (email && !beginEmail?.(text))
+      return this.done("Can't start email review. No email action taken.");
+    this.status(email ? "Email · Terra with review…" : "Asking ChatGPT Terra…");
+    // Open Codex only after the local routing decision. Use a new ephemeral thread
     // for each handoff. Never forward audio, local history or model output.
     const current = () =>
       !signal.aborted && !this.closed && this.remote === remote;
@@ -120,6 +151,14 @@ class LocalFirst extends LocalVision {
       null,
       {
         ...callbacks,
+        ...(email && {
+          preferences: [
+            callbacks.preferences,
+            "Email request. Never guess an address or account, including for 'myself'. If the exact recipient is unclear, ask for the address and stop. Keep the requested message literal. Check recipient and body before sending. Use a separate final click on the visible Send button. Never resend or claim delivery without evidence.",
+          ]
+            .filter(Boolean)
+            .join("\n"),
+        }),
         provider: "chatgpt",
         model: terra,
         speed: "",
@@ -169,4 +208,13 @@ class LocalFirst extends LocalVision {
     super.close();
   }
 }
-module.exports = { LocalFirst, active, meter, reserve, terra, directQuestion };
+module.exports = {
+  LocalFirst,
+  active,
+  meter,
+  reserve,
+  terra,
+  directQuestion,
+  sendEmail,
+  stoppedNotice,
+};

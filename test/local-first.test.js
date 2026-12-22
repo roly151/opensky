@@ -1,6 +1,13 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { LocalFirst, meter, reserve, terra } = require("../app/local-first");
+const {
+  LocalFirst,
+  meter,
+  reserve,
+  terra,
+  sendEmail,
+  stoppedNotice,
+} = require("../app/local-first");
 const { setOption } = require("../app/options");
 const { repeatedInput } = require("../app/repeated-input");
 const config = {
@@ -102,6 +109,125 @@ function fixture(replies, overrides = {}) {
     });
   return { client, events, turns, actions, errors, done, tool };
 }
+test("direct email commands go to one metered Terra turn with review armed before capture", async () => {
+  const text = "Please send an email to myself with the text Sample";
+  const x = fixture([], {
+    callbacks: {
+      beginEmail: (v) => {
+        assert.equal(v, text);
+        x.events.push("review");
+        return true;
+      },
+    },
+  });
+  await x.client.ask(text);
+  assert.deepEqual(x.events, ["review", "codex", "frame", "saved", "turn"]);
+  assert.deepEqual(x.actions, []);
+  assert.match(x.client.remote.preferences, /Never guess/);
+  assert.equal(x.turns[0].input.at(-1).text, text);
+  x.client.close();
+  for (const input of [
+    "Email me the result",
+    "Could you please send myself an e-mail?",
+    "Send an email to the team",
+  ])
+    assert.ok(sendEmail(input));
+  for (const input of [
+    "How do I send an email?",
+    "Read email",
+    "Draft an email",
+    "Don't send an email",
+    "What is the email address?",
+    "Click the send email button",
+    "Email settings",
+    "Send me an email address",
+  ])
+    assert.ok(!sendEmail(input));
+});
+test("email cannot start without available budget and an active review scope", async () => {
+  for (const o of [
+    {},
+    { config: { terraLimit: 0 } },
+    { config: { terraToday: { ...meter(config), used: 5 } } },
+    { callbacks: { beginEmail: () => false } },
+  ]) {
+    const x = fixture([], o);
+    await x.client.ask("Send an email to myself");
+    assert.match(x.done[0], /No email action/);
+    assert.deepEqual(x.events, []);
+    assert.deepEqual(x.actions, []);
+  }
+  assert.match(
+    stoppedNotice("Paused · You took control", true),
+    /Sent and Drafts/,
+  );
+  for (const name of ["Terra", "Qwen"])
+    assert.match(
+      stoppedNotice(
+        "Paused · " + name + " repeated an action. Check the screen.",
+        false,
+      ),
+      /next step/,
+    );
+  assert.equal(stoppedNotice("Paused · You took control", false), undefined);
+});
+test("a local OCR answer skips both models and input", async () => {
+  const x = fixture([], {
+    callbacks: { readScreen: async () => ({ answer: "008" }) },
+  });
+  await x.client.ask("What is the number next to North?");
+  assert.deepEqual(x.events, ["frame"]);
+  assert.deepEqual(x.done, ["008"]);
+  assert.deepEqual(x.actions, []);
+});
+test("a bad crop gets the original frame before any read-only handoff", async () => {
+  const images = [];
+  const x = fixture([], {
+    callbacks: {
+      readScreen: async () => ({ crop: "data:image/jpeg;base64,AQ==" }),
+      request: async (url, options) => {
+        images.push(
+          JSON.parse(options.body).messages.at(-1).content[0].image_url.url,
+        );
+        return Response.json({
+          choices: [{ finish_reason: "stop", message: { content: "UNSURE" } }],
+        });
+      },
+    },
+  });
+  await x.client.ask("What color is the Save button?");
+  assert.deepEqual(images, [
+    "data:image/jpeg;base64,AQ==",
+    "data:image/png;base64,AA==",
+  ]);
+  assert.deepEqual(x.events, ["frame", "codex", "frame", "saved", "turn"]);
+  assert.equal(x.turns[0].input[0].url, images[1]);
+  await assert.rejects(x.tool(1, [click]), /question/);
+  assert.deepEqual(x.actions, []);
+});
+test("a helper error falls back locally, while Stop cancels the complete read", async () => {
+  const x = fixture(["blue"], {
+    callbacks: {
+      readScreen: async () => {
+        throw Error("timeout");
+      },
+    },
+  });
+  await x.client.ask("What color is the Save button?");
+  assert.deepEqual(x.events, ["frame", "qwen"]);
+  assert.deepEqual(x.done, ["blue"]);
+  const y = fixture([], {
+    callbacks: {
+      readScreen: async () => {
+        y.client.interrupt();
+        return { answer: "999" };
+      },
+    },
+  });
+  await y.client.ask("What number is next to Code?");
+  assert.deepEqual(y.events, ["frame"]);
+  assert.deepEqual(y.done, []);
+});
 test("a simple visible fact goes directly to Qwen vision without classification or Codex", async () => {
   const x = fixture(["Blue"]);
   await x.client.ask("What colour is the icon?");
