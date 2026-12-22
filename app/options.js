@@ -4,12 +4,13 @@ const { pointerMode } = require("./input-guard");
 // Settings apply one at a time, as soon as someone changes them. Each has its
 // own check, so a window can't store anything else.
 const flag = (value) => typeof value === "boolean";
+const validTerraLimit = (value) => [0, 1, 5, 10, "unlimited"].includes(value);
 const options = {
   voice: flag,
   autoListen: flag,
   localVoice: flag,
   localFirst: flag,
-  terraLimit: (value) => [0, 1, 5, 10].includes(value),
+  terraLimit: validTerraLimit,
   slow: flag,
   shareControls: flag,
   oneWindow: flag,
@@ -32,4 +33,4 @@ function setOption(config, name, value) {
   if (name === "reviewMode") next.asksLess = true;
   return next;
 }
-module.exports = { setOption };
+module.exports = { setOption, validTerraLimit };

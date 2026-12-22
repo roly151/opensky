@@ -322,6 +322,19 @@ test("Unpackaged macOS and Windows report unavailable and reject set", () => {
   }
 });
 
+test("macOS ignores Electron's Windows-only launch flag when verifying login", () => {
+  const app = fakeApp();
+  app.getLoginItemSettings = () => ({
+    openAtLogin: app.state.openAtLogin,
+    executableWillLaunchAtLogin: false,
+  });
+  const login = new Login({ platform: "darwin", app });
+  login.set(true);
+  assert.equal(login.status().enabled, true);
+  login.set(false);
+  assert.equal(login.status().enabled, false);
+});
+
 test("macOS uses Electron mainAppService login item and does not rely on a flag", () => {
   const app = fakeApp();
   const login = new Login({

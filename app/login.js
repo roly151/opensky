@@ -106,9 +106,12 @@ class Login {
       return !!entry && !entry.foreign && !entry.disabled;
     }
     const settings = this.app.getLoginItemSettings(this.settings());
-    // Windows reports a Run entry the person disabled in Task Manager.
+    // Electron also returns this Windows flag as false on macOS, even
+    // when the system has enabled the login item.
     return (
-      !!settings.openAtLogin && settings.executableWillLaunchAtLogin !== false
+      !!settings.openAtLogin &&
+      (this.platform !== "win32" ||
+        settings.executableWillLaunchAtLogin !== false)
     );
   }
   // Reading the entry can fail when the path is unreadable or not a folder.

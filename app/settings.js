@@ -93,6 +93,8 @@ window.addEventListener("focus", () => {
 });
 
 function aiLine() {
+  if (prefs.localFirst && prefs.terra.limit === "unlimited")
+    return "Qwen first · Terra unlimited";
   if (prefs.localFirst)
     return prefs.terra.limit
       ? "Qwen first · Terra " +
@@ -284,7 +286,9 @@ const pages = {
       prefs.localFirst &&
         row(
           "Terra requests per day",
-          "Resets at local midnight",
+          prefs.terra.limit === "unlimited"
+            ? "No app limit"
+            : "Resets at midnight",
           segments(
             "Terra requests per day",
             [
@@ -292,6 +296,7 @@ const pages = {
               [1, "1"],
               [5, "5"],
               [10, "10"],
+              ["unlimited", "Unlimited"],
             ],
             prefs.terra.limit,
             attempt((n) => set("terraLimit", n)),
@@ -303,7 +308,11 @@ const pages = {
           { role: "status", "aria-live": "polite" },
           prefs.terra.limit
             ? prefs.terra.used +
-                " used today. When Qwen needs help, ChatGPT receives your request and a screenshot automatically. Each request can include up to three tool rounds."
+                " used today. " +
+                (prefs.terra.limit === "unlimited"
+                  ? "Your ChatGPT plan limits still apply. "
+                  : "") +
+                "When Qwen needs help, ChatGPT receives your request and a screenshot automatically. Each request can include up to three tool rounds."
             : "Only Qwen runs. No requests or screenshots go to ChatGPT.",
         ),
       list.length > 0 && h(".lab", null, tr("Model")),

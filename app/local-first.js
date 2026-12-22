@@ -1,6 +1,7 @@
 const LocalVision = require("./local-vision");
 const { Subscription } = require("./codex");
 const { defaults } = require("./providers");
+const { validTerraLimit } = require("./options");
 
 const terra = "gpt-6.1-terra";
 const active = (config) =>
@@ -12,18 +13,22 @@ const active = (config) =>
 function meter(config, now = new Date()) {
   const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].join("-");
   const { terraToday, terraLimit } = config;
-  const limit = [0, 1, 5, 10].includes(terraLimit) ? terraLimit : 0;
+  const limit = validTerraLimit(terraLimit) ? terraLimit : 0;
   const valid =
-    !terraToday ||
+    terraToday == null ||
     (typeof terraToday.day === "string" &&
       Number.isSafeInteger(terraToday.used) &&
       terraToday.used >= 0);
-  const used = !valid ? limit : terraToday?.day === day ? terraToday.used : 0;
+  if (!valid) return { day, used: 0, limit: 0 };
+  const used = terraToday?.day === day ? terraToday.used : 0;
   return { day, used, limit };
+}
+function available({ used, limit }) {
+  return limit === "unlimited" ? used < Number.MAX_SAFE_INTEGER : used < limit;
 }
 function reserve(config, save, now) {
   const { day, used, limit } = meter(config, now);
-  if (!active(config) || used >= limit)
+  if (!active(config) || !available({ used, limit }))
     throw Error("No Terra requests left today.");
   save({ ...config, terraToday: { day, used: used + 1 } });
   return { used: used + 1, limit };
@@ -85,7 +90,7 @@ class LocalFirst extends LocalVision {
     signal.throwIfAborted();
     const { budget, ...callbacks } = this.options;
     const { limit, used } = budget.read();
-    if (!limit || used >= limit) {
+    if (!available({ used, limit })) {
       this.done(
         limit
           ? "Qwen needs help. Today’s Terra requests are used up."
@@ -112,7 +117,10 @@ class LocalFirst extends LocalVision {
           if (!current()) throw Error("Cancelled");
           const next = budget.reserve();
           this.status(
-            "ChatGPT Terra · " + next.used + " of " + next.limit + " today",
+            "ChatGPT Terra · " +
+              next.used +
+              (next.limit === "unlimited" ? "" : " of " + next.limit) +
+              " today",
           );
         },
         maxRounds: 3,

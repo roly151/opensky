@@ -228,8 +228,48 @@ test("Stop blocks both local inference and pending remote screenshots", async ()
   assert.equal(y.turns.length, 0);
   assert.ok(!y.events.includes("saved"));
 });
+test("unlimited still tries Qwen and counts Terra handoffs past ten", async () => {
+  const status = [];
+  const prefs = setOption(config, "terraLimit", "unlimited");
+  prefs.terraToday = { day: meter(prefs).day, used: 10 };
+  const x = fixture([complex], {
+    config: prefs,
+    callbacks: { status: (s) => status.push(s) },
+  });
+  await x.client.ask("Compare the charts");
+  assert.deepEqual(x.events, ["qwen", "codex", "frame", "saved", "turn"]);
+  assert.ok(status.includes("ChatGPT Terra · 11 today"));
+  const y = fixture([question, "Blue"], { config: prefs });
+  await y.client.ask("What colour is the icon?");
+  assert.deepEqual(y.events, ["qwen", "frame", "qwen"]);
+  assert.deepEqual(y.done, ["Blue"]);
+});
+test("unlimited usage survives a change to a finite limit and resets at midnight", () => {
+  let prefs = setOption(config, "terraLimit", "unlimited");
+  const save = (v) => (prefs = JSON.parse(JSON.stringify(v)));
+  const before = new Date(2026, 1, 28, 23, 59);
+  const after = new Date(2026, 2, 1, 0, 1);
+  for (let i = 0; i < 12; i++) reserve(prefs, save, before);
+  assert.equal(meter(prefs, before).used, 12);
+  assert.throws(() =>
+    reserve({ ...prefs, terraToday: { used: -1 } }, save, before),
+  );
+  prefs = setOption(prefs, "terraLimit", 5);
+  assert.throws(() => reserve(prefs, save, before));
+  assert.equal(reserve(prefs, save, after).used, 1);
+});
 test("zero, spent or invalid limits stay local, even on failures", async () => {
-  for (const terraLimit of [0, 1, undefined, -1, 3, 500]) {
+  for (const terraLimit of [
+    0,
+    1,
+    undefined,
+    -1,
+    3,
+    500,
+    Infinity,
+    "Unlimited",
+    "5",
+  ]) {
     const x = fixture([complex], {
       config: { terraLimit, terraToday: { day: meter(config).day, used: 1 } },
     });
