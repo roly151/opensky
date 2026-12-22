@@ -8,6 +8,8 @@ const options = {
   voice: flag,
   autoListen: flag,
   localVoice: flag,
+  localFirst: flag,
+  terraLimit: (value) => [0, 1, 5, 10].includes(value),
   slow: flag,
   shareControls: flag,
   oneWindow: flag,

@@ -1,3 +1,4 @@
+const { repeatedInput } = require("./repeated-input");
 const { conversation } = require("./conversation");
 const {
   LocalCommands,
@@ -257,11 +258,27 @@ class LocalVision {
       throw Error("The local model stopped before finishing its reply.");
     return message.content;
   }
+  async classify(text, signal) {
+    return JSON.parse(
+      await this.complete(
+        [
+          { role: "system", content: sortingRules },
+          { role: "user", content: text },
+        ],
+        false,
+        signal,
+        { schema: sorting },
+      ),
+    ).kind;
+  }
   async ask(text, audio, pending) {
     if (this.closed) return;
     this.round?.abort();
     const round = (this.round = pending?.controller ?? new AbortController());
     const { signal } = round;
+    const history = [];
+    let deciding = false,
+      acted = false;
     try {
       if (audio) {
         this.arm();
@@ -324,27 +341,20 @@ class LocalVision {
       if (this.here && !target && !dialogue) {
         this.arm();
         this.status("Looking…");
-        const { kind } = JSON.parse(
-          await this.complete(
-            [
-              { role: "system", content: sortingRules },
-              { role: "user", content: text },
-            ],
-            false,
-            signal,
-            { schema: sorting },
-          ),
-        );
+        deciding = true;
+        const kind = await this.classify(text, signal);
+        deciding = false;
         if (signal.aborted) return;
+        if (kind === "complex" && this.escalate)
+          return await this.escalate(text, signal);
         if (kind === "question") return await this.look(text, signal);
       }
       const view = new View(this);
       let box,
         rejected = false,
-        acted = false,
         last,
         retry;
-      for (let i = 0; i < 20; i++) {
+      for (let i = 0; i < (this.escalate ? 3 : 20); i++) {
         this.arm();
         this.status(dialogue ? "Thinking locally…" : "Looking…");
         if (this.here) await this.server();
@@ -399,6 +409,7 @@ class LocalVision {
         );
         this.status("Thinking locally…");
         const beforeAction = this.showStop?.();
+        deciding = !target;
         const content = await this.complete(messages, !!target, signal);
         if (signal.aborted) return;
         if (target) {
@@ -421,7 +432,9 @@ class LocalVision {
         const { answer, steps } = reply ?? {};
         if (!Array.isArray(steps) || typeof answer !== "string")
           throw Error("Invalid model response.");
+        deciding = false;
         if (!steps.length) {
+          if (this.escalate && !acted) return await this.escalate(text, signal);
           if (!acted && !answer.trim())
             throw Error("Missing local model response.");
           return this.answer(text, answer);
@@ -460,14 +473,31 @@ class LocalVision {
             text,
             "Opensky did the first part, but can’t tell if it’s finished. Check the screen, then ask for the next step.",
           );
+        if (this.escalate && repeatedInput(history, comparison))
+          return this.done(
+            "Paused · Qwen repeated an action. Check the screen.",
+          );
         last = comparison;
+        acted = true;
         const result = await view.act(checked);
         if (signal.aborted) return;
-        acted = true;
         if (result) messages.push({ role: "user", content: result });
       }
+      if (this.escalate)
+        return this.done(
+          "Paused after three steps. Check the result before continuing.",
+        );
       throw Error("Paused after 20 steps. Ask to continue.");
     } catch (e) {
+      // Never transfer a cancelled command, a permission failure or any
+      // request whose local action could already have reached the desktop.
+      if (deciding && !acted && this.escalate && !signal.aborted) {
+        try {
+          return await this.escalate(text, signal);
+        } catch (error) {
+          e = error;
+        }
+      }
       if (!signal.aborted)
         this.fail(
           e.message === "fetch failed"
@@ -484,26 +514,47 @@ class LocalVision {
       throw Error("Missing screen image.");
     this.status("Thinking locally…");
     this.showStop?.();
-    const answer = await this.complete(
-      [
-        {
-          role: "system",
-          content: answerRules + " Preferences: " + this.preferences,
-        },
-        ...this.history,
-        {
-          role: "user",
-          content: [
-            { type: "image_url", image_url: { url: frame } },
-            { type: "text", text },
-          ],
-        },
-      ],
-      false,
-      signal,
-      { textOnly: true },
-    );
+    let answer;
+    try {
+      answer = await this.complete(
+        [
+          {
+            role: "system",
+            content:
+              answerRules +
+              (this.escalate
+                ? " If the answer is not visible or needs more reasoning, reply with only UNSURE."
+                : "") +
+              " Preferences: " +
+              this.preferences,
+          },
+          ...this.history,
+          {
+            role: "user",
+            content: [
+              { type: "image_url", image_url: { url: frame } },
+              { type: "text", text },
+            ],
+          },
+        ],
+        false,
+        signal,
+        { textOnly: true },
+      );
+    } catch (error) {
+      if (signal.aborted) return;
+      if (this.escalate) return this.escalate(text, signal, true);
+      throw error;
+    }
     if (signal.aborted) return;
+    if (
+      this.escalate &&
+      (!answer.trim() ||
+        /^(?:UNSURE|I (?:can.t|cannot|couldn.t|don.t know|am unsure)|I.m (?:not sure|unable))\b/i.test(
+          answer.trim(),
+        ))
+    )
+      return this.escalate(text, signal, true);
     if (!answer.trim()) throw Error("Missing local model response.");
     this.answer(text, answer.trim());
   }

@@ -1,3 +1,4 @@
+const { repeatedInput } = require("./repeated-input");
 const { spawn } = require("node:child_process");
 const { createHash } = require("node:crypto");
 const { createInterface } = require("node:readline");
@@ -54,7 +55,11 @@ function command() {
     join(home, ".codex", "packages", "standalone", "current", "bin"),
     ...(win
       ? [join(process.env.APPDATA || home, "npm")]
-      : [...homebrew, "/Applications/Codex.app/Contents/Resources"]),
+      : [
+          ...homebrew,
+          "/Applications/Codex.app/Contents/Resources",
+          "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS",
+        ]),
     ...search,
   ];
   for (const dir of folders.filter(Boolean)) {
@@ -380,6 +385,7 @@ class Subscription {
         ? { type: "audio", url: audio }
         : { type: "text", text, text_elements: [] },
     ];
+    this.beforeTurn?.();
     const { turn } = await this.server.request("turn/start", {
       threadId: this.threadId,
       input,
@@ -414,7 +420,7 @@ class Subscription {
       if (active.pending || id == null || active.seen?.has(id))
         throw Error("Paused · Duplicate or overlapping tool request.");
       (active.seen ??= new Set()).add(id);
-      if (p.tool !== "desktop" || ++active.rounds > 20)
+      if (p.tool !== "desktop" || ++active.rounds > (this.maxRounds ?? 20))
         throw Error("Paused. Ask to continue.");
       const steps = p.arguments?.steps;
       // Keep the turn blocked if validation fails. Another event can
@@ -448,6 +454,17 @@ class Subscription {
       let result, box;
       try {
         box = next.box;
+        if (this.maxRounds && !box) {
+          if (this.onlyAnswer)
+            throw Error("Paused · A question can’t perform a desktop action.");
+          if (
+            repeatedInput(
+              (active.executed ??= []),
+              active.view.forComparison(next.steps),
+            )
+          )
+            throw Error("Paused · Terra repeated an action. Check the screen.");
+        }
         result = box
           ? "Read only. No input sent."
           : await active.view.act(next.steps);

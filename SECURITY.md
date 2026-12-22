@@ -25,6 +25,11 @@ Opensky can click and type in apps with your desktop permissions. A model can mi
 
 ## What leaves your computer?
 
+**Opensky Local fork.** When **Try Qwen first** is on, Whisper processes audio locally and the built-in Qwen model receives requests on loopback. If the daily Terra setting allows it, a complex request, uncertain response or local inference failure can cause an automatic handoff before acting. The ChatGPT connection below receives the user request, preferences, screenshot and any enabled control hints. Additional frames can follow actions. A model can misjudge a request or respond to misleading screen content. For private work, leave Qwen first enabled and set **Terra requests per day** to **Off** before submitting a request. This also stops new handoffs if the setting changes during a request. Disabling Qwen first returns to ordinary ChatGPT usage.
+
+The existing preferences file stores the switch, daily maximum and the most recent local date and count. Each automatic turn is reserved before submission, including attempts that subsequently fail. The count resets at local midnight and can change with the computer clock. No screenshot, prompt or response is stored in this counter. The app still uses the existing permissions and action reviews. Keep sensitive content out of the shared display.
+
+
 | Connection | What gets sent and where |
 | --- | --- |
 | Built-in commands | No model call. Screenshots replace the clipboard contents. Recordings go to local files. Clipboard managers and sync services may keep copies. Stop any live session first if you want to end sharing. |

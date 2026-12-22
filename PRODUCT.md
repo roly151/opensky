@@ -230,6 +230,18 @@ Opensky doesn’t have an AI of its own. You choose one, and you can change it w
 | **Use an API key** | Paste a key. Opensky recognizes whose it is | You pay that company |
 | **Connect your own server** | Ollama, MonstarX Studio, LM Studio, vLLM, Azure OpenAI or anything else that speaks the OpenAI API | Up to you |
 
+### Opensky Local for Apple silicon
+
+This fork adds **Try Qwen first** under **Settings → Your AI** when ChatGPT and GPT-6.1 Terra are selected. The setting requires the built-in Qwen3-VL 2B download. The app starts Qwen in the background when this setting is on. Whisper handles speech on the computer. The microphone still needs permission.
+
+1. Built-in commands and saved workflows keep their existing local shortcuts.
+2. For other requests, Qwen can point, answer questions or suggest actions. It can also identify a complicated request from the words alone. It sometimes guesses incorrectly. Keep **Every click and keystroke** on while testing.
+3. With an allowance above zero, a complex request, an uncertain answer or a model failure before an action can automatically send the request and screen to ChatGPT. Terra uses normal speed and low reasoning effort. Each handoff starts a new temporary conversation. After a local action starts, Opensky will not send the task to Terra for a second attempt. Repeated inputs can pause a task even when the repetition is intentional.
+
+Set **Terra requests per day** to **Off**, **1**, **5** or **10**. Off keeps Qwen enabled and disables automatic handoffs. Turning off **Try Qwen first** instead restores ordinary ChatGPT routing. Choosing another model exits this mode. The counter covers automatic handoffs only. One request can have up to three desktop tool rounds, each potentially containing multiple actions and additional screenshots. The counter cannot predict token use or the remaining percentage of a subscription.
+
+Build the separate, locally signed Mac app with Node 24, the dependencies from `npm ci --ignore-scripts`, the native servers from `npm run servers`, then `npm run pack:local`. The app uses a separate bundle ID and settings directory. Upstream releases cannot automatically replace this build. Install only one active copy at a time to avoid shortcut conflicts.
+
 **Which model you start with**
 
 | Key from | Starts with | Live conversation |

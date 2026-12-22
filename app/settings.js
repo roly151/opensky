@@ -93,6 +93,14 @@ window.addEventListener("focus", () => {
 });
 
 function aiLine() {
+  if (prefs.localFirst)
+    return prefs.terra.limit
+      ? "Qwen first · Terra " +
+          prefs.terra.used +
+          "/" +
+          prefs.terra.limit +
+          " today"
+      : "Qwen only · Terra off";
   if (!prefs.configured) return tr("Not set up yet");
   const name = modelName(prefs.model);
   return tr(serviceName(prefs.provider)) + (name ? ", " + name : "");
@@ -111,6 +119,10 @@ function aiStatus() {
 // Where the sound goes. Only ChatGPT works both ways without a live
 // conversation, so only there it's a choice.
 function hearing() {
+  if (prefs.localFirst)
+    return tip(
+      "Whisper turns speech into text on this computer. Audio stays here.",
+    );
   const computer = { computer: here() };
   if (prefs.provider !== "chatgpt")
     return tip(
@@ -259,6 +271,41 @@ const pages = {
         prefs.configured ? aiStatus() : tr("Not set up yet"),
         { value: tr("Switch") },
       ),
+      chat &&
+        prefs.model === "gpt-6.1-terra" &&
+        toggles(
+          "Try Qwen first",
+          prefs.localFirst
+            ? "Turn off to send unmatched requests directly to ChatGPT without a daily cap."
+            : "Use local Qwen3-VL 2B before ChatGPT Terra.",
+          prefs.localFirst,
+          attempt((on) => set("localFirst", on)),
+        ),
+      prefs.localFirst &&
+        row(
+          "Terra requests per day",
+          "Resets at local midnight",
+          segments(
+            "Terra requests per day",
+            [
+              [0, "Off"],
+              [1, "1"],
+              [5, "5"],
+              [10, "10"],
+            ],
+            prefs.terra.limit,
+            attempt((n) => set("terraLimit", n)),
+          ),
+        ),
+      prefs.localFirst &&
+        h(
+          "p.tip",
+          { role: "status", "aria-live": "polite" },
+          prefs.terra.limit
+            ? prefs.terra.used +
+                " used today. When Qwen needs help, ChatGPT receives your request and a screenshot automatically. Each request can include up to three tool rounds."
+            : "Only Qwen runs. No requests or screenshots go to ChatGPT.",
+        ),
       list.length > 0 && h(".lab", null, tr("Model")),
       list.length > 0 &&
         choices(
@@ -280,6 +327,7 @@ const pages = {
         ["custom", "ollama"].includes(prefs.provider)) &&
         section("models", tr("More models"), ""),
       chat &&
+        !prefs.localFirst &&
         row(
           tr("Speed"),
           tr("Fast uses more of your plan"),

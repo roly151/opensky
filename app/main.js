@@ -91,6 +91,7 @@ const { Hotkey, labels } = require("./hotkey");
 const { useConnectorFolder, installConnector } = require("./connector");
 const codex = require("./codex");
 const { OnDevice } = require("./on-device");
+const localFirst = require("./local-first");
 const { Setup } = require("./setup-window");
 const { Presence } = require("./presence");
 const { normalizeBaseUrl } = require("./gateway-url");
@@ -565,6 +566,8 @@ const permissionState = () =>
   );
 const login = new Login({ app });
 const updates = new Updates({
+  // The upstream auto-updater would remove the fork's usage protections.
+  installs: () => false,
   tr,
   app,
   shell,
@@ -689,6 +692,15 @@ function change(name, value) {
     return settings();
   }
   const next = setOption(config, name, value);
+  if (name === "localFirst" && value) {
+    if (!localFirst.active(next) || !onDevice?.complete())
+      throw Error("Download Qwen under Switch, then select GPT-6.1 Terra.");
+    next.localVoice = true;
+    next.speed = "";
+    next.terraLimit ??= 0;
+  }
+  if (localFirst.active(next) && (!next.localVoice || next.speed))
+    throw Error("Qwen first uses local speech and normal speed.");
   if (name === "autoListen" && value && config.voice === false)
     throw Error("Turn on Voice first.");
   write(next);
@@ -702,6 +714,8 @@ function change(name, value) {
       "preferences",
       "speed",
       "localVoice",
+      "localFirst",
+      "terraLimit",
       "voice",
       "shareControls",
       "oneWindow",
@@ -748,6 +762,8 @@ function settings() {
     controlNames: !driver.hypr && !driver.gnome,
     pointerMode: pointerMode(config.pointerMode),
     speed: config.speed || "",
+    localFirst: localFirst.active(config),
+    terra: localFirst.meter(config),
     shortcut,
     shortcutKeys: labels(shortcut),
     shortcutFixed: !!driver.gnome,
@@ -984,6 +1000,7 @@ handle("connect", async (choice) => {
     connection === "openrouter" &&
     !whisper &&
     !!routerList?.find((m) => m.id === model)?.audio;
+  if (!localFirst.active(next)) next.localFirst = false;
   next.onboarded = !!config.onboarded;
   const before = reviewMode();
   write(next);
@@ -2432,7 +2449,7 @@ function connect() {
   if (slots[mode] && mode !== "custom" && !key)
     throw Error("Check your " + serviceName(mode) + " API key.");
   const Client = {
-    chatgpt: Subscription,
+    chatgpt: localFirst.active(config) ? localFirst.LocalFirst : Subscription,
     openai: OpenAI,
     google: Google,
     api: Live,
@@ -2463,7 +2480,21 @@ function connect() {
     provider: mode,
     model: modelSettings(config, providerEnv)[mode],
     ...(mode === "custom" ? { baseUrl: config.customBaseUrl } : {}),
-    ...(mode === "here" ? { server: () => onDevice.start() } : {}),
+    ...(mode === "here" || localFirst.active(config)
+      ? { server: () => onDevice.start() }
+      : {}),
+    ...(localFirst.active(config)
+      ? {
+          budget: {
+            read: () => localFirst.meter(config),
+            reserve: () => {
+              const result = localFirst.reserve(config, write);
+              refreshSettings();
+              return result;
+            },
+          },
+        }
+      : {}),
     speed: config.speed,
     selected: (model) => {
       chosen = model;
@@ -3472,7 +3503,12 @@ else
       });
     presence = new Presence({ state: presenceState, choose, open: show, tr });
     applyPresence();
-    if (!waylandOnly) updates.schedule(config.automaticUpdates);
+    if (!waylandOnly) {
+      updates.schedule(config.automaticUpdates);
+      // Warm the model without capturing a frame, starting the mic or contacting Codex.
+      if (localFirst.active(config) && onDevice.complete())
+        onDevice.start().catch(() => {});
+    }
     // macOS activates the app on its first launch. That must not reveal a
     // login start; a later Dock click still opens the bar.
     app.on("activate", (_, visible) => {

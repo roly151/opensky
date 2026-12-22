@@ -10,6 +10,7 @@
     "start": "node scripts/start.js",
     "cli": "node bin/opensky-cli.js",
     "test": "node --test",
+    "pack:local": "electron-builder --mac --arm64 --dir --publish never --config.productName=\"Opensky Local\" --config.extraMetadata.productName=\"Opensky Local\" --config.appId=io.github.roly151.opensky.local --config.mac.identity=-",
     "pack": "npm run servers && electron-builder --dir --config.appId=app.opensky.desktop.dev --config.mac.extendInfo.CFBundleDisplayName=\"Opensky Dev\"",
     "dist": "npm run servers && electron-builder",
     "servers": "node scripts/whisper.js && node scripts/llama.js",

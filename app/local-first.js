@@ -1,0 +1,151 @@
+const LocalVision = require("./local-vision");
+const { Subscription } = require("./codex");
+const { defaults } = require("./providers");
+
+const terra = "gpt-6.1-terra";
+const active = (config) =>
+  config.provider === "chatgpt" &&
+  config.models?.chatgpt === terra &&
+  config.localFirst === true;
+
+// Store only a local calendar day and a count in the existing atomic settings file.
+function meter(config, now = new Date()) {
+  const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].join("-");
+  const { terraToday, terraLimit } = config;
+  const limit = [0, 1, 5, 10].includes(terraLimit) ? terraLimit : 0;
+  const valid =
+    !terraToday ||
+    (typeof terraToday.day === "string" &&
+      Number.isSafeInteger(terraToday.used) &&
+      terraToday.used >= 0);
+  const used = !valid ? limit : terraToday?.day === day ? terraToday.used : 0;
+  return { day, used, limit };
+}
+function reserve(config, save, now) {
+  const { day, used, limit } = meter(config, now);
+  if (!active(config) || used >= limit)
+    throw Error("No Terra requests left today.");
+  save({ ...config, terraToday: { day, used: used + 1 } });
+  return { used: used + 1, limit };
+}
+
+class LocalFirst extends LocalVision {
+  constructor(key, options, Transport) {
+    super(
+      key,
+      { ...options, provider: "here", model: defaults.here, localVoice: true },
+      options.request,
+    );
+    this.options = options;
+    this.Transport = Transport;
+  }
+  // The initial complexity check receives only the user’s words.
+  async classify(text, signal) {
+    const value = await this.complete(
+      [
+        {
+          role: "system",
+          content:
+            'Classify the user request. "question" means a simple question about a visible fact, label or location. "task" means one simple desktop operation. "complex" means a task with multiple dependent actions, comparison, detailed analysis or planning.',
+        },
+        { role: "user", content: text },
+      ],
+      false,
+      signal,
+      {
+        schema: {
+          type: "object",
+          properties: { kind: { enum: ["question", "task", "complex"] } },
+          required: ["kind"],
+          additionalProperties: false,
+        },
+      },
+    );
+    const kind = JSON.parse(value).kind;
+    if (!["question", "task", "complex"].includes(kind))
+      throw Error("Unknown request type.");
+    // A small model sometimes calls a whole sequence a single operation.
+    if (
+      kind === "task" &&
+      /\b(?:and then|after that|followed by)\b/i.test(text)
+    )
+      return "complex";
+    return kind;
+  }
+  async complete(messages, point, signal, options) {
+    const timeout = AbortSignal.timeout(this.options.localTimeout ?? 12000);
+    return super.complete(
+      messages,
+      point,
+      AbortSignal.any([signal, timeout]),
+      options,
+    );
+  }
+  async escalate(text, signal, onlyAnswer = false) {
+    signal.throwIfAborted();
+    const { budget, ...callbacks } = this.options;
+    const { limit, used } = budget.read();
+    if (!limit || used >= limit) {
+      this.done(
+        limit
+          ? "Qwen needs help. Today’s Terra requests are used up."
+          : "Qwen needs help. Terra is off in Your AI.",
+      );
+      return;
+    }
+    this.status("Asking ChatGPT Terra…");
+    // Open Codex only after the local attempt. Use a new ephemeral thread
+    // for each handoff. Never forward audio, local history or model output.
+    const current = () =>
+      !signal.aborted && !this.closed && this.remote === remote;
+    const remote = new Subscription(
+      null,
+      {
+        ...callbacks,
+        provider: "chatgpt",
+        model: terra,
+        speed: "",
+        localVoice: true,
+        selected: undefined,
+        server: undefined,
+        beforeTurn: () => {
+          if (!current()) throw Error("Cancelled");
+          const next = budget.reserve();
+          this.status(
+            "ChatGPT Terra · " + next.used + " of " + next.limit + " today",
+          );
+        },
+        maxRounds: 3,
+        onlyAnswer,
+        status: (s) => {
+          if (current()) this.status(s);
+        },
+        done: (s) => {
+          if (current()) {
+            this.release();
+            this.done(s.startsWith("Paused · ") ? s : "Terra · " + s);
+          }
+        },
+        error: (e) => {
+          if (current()) this.fail(e);
+        },
+      },
+      this.Transport,
+    );
+    this.remote = remote;
+    await remote.ask(text);
+  }
+  release() {
+    this.remote?.close();
+    this.remote = null;
+  }
+  interrupt() {
+    this.release();
+    super.interrupt();
+  }
+  close() {
+    this.release();
+    super.close();
+  }
+}
+module.exports = { LocalFirst, active, meter, reserve, terra };
