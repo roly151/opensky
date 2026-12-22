@@ -151,6 +151,7 @@ class LocalVision {
     this.speech = new Speech(
       () => {
         this.interrupt();
+        if (this.beginSpeech?.() === false) return;
         this.status("Listening…");
       },
       (audio, pending) => this.ask(null, audio, pending),
@@ -341,6 +342,13 @@ class LocalVision {
       if (this.here && !target && !dialogue) {
         this.arm();
         this.status("Looking…");
+        // This callback uses the same guarded input path as a numbered
+        // selection. Errors and cancellations must never repeat it via AI.
+        if (this.localButton && (await this.localButton(text, signal))) {
+          if (!signal.aborted) this.done("Done");
+          return;
+        }
+        if (signal.aborted) return;
         deciding = true;
         const kind = await this.classify(text, signal);
         deciding = false;

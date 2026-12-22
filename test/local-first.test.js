@@ -102,11 +102,34 @@ function fixture(replies, overrides = {}) {
     });
   return { client, events, turns, actions, errors, done, tool };
 }
-test("Qwen handles visible questions without opening Codex", async () => {
-  const x = fixture([question, "Blue"]);
+test("a simple visible fact goes directly to Qwen vision without classification or Codex", async () => {
+  const x = fixture(["Blue"]);
   await x.client.ask("What colour is the icon?");
-  assert.deepEqual(x.events, ["qwen", "frame", "qwen"]);
+  assert.deepEqual(x.events, ["frame", "qwen"]);
   assert.deepEqual(x.done, ["Blue"]);
+});
+test("a local button consumes the request, and a failed action never reaches Terra", async () => {
+  const x = fixture([], { callbacks: { localButton: async () => true } });
+  await x.client.ask("Click Add one");
+  assert.deepEqual(x.events, []);
+  assert.deepEqual(x.done, ["Done"]);
+  const y = fixture([], {
+    callbacks: {
+      localButton: async () => {
+        throw Error("Changed");
+      },
+    },
+  });
+  await y.client.ask("Click Add one");
+  assert.deepEqual(y.events, []);
+  assert.deepEqual(y.errors, ["Changed"]);
+});
+test("an uncertain quick read can only ask Terra for an answer", async () => {
+  const x = fixture(["UNSURE"]);
+  await x.client.ask("What number is next to North?");
+  assert.equal(x.turns.length, 1);
+  await assert.rejects(x.tool(1, [click]), /question/);
+  assert.equal(x.actions.length, 0);
 });
 test("Qwen can finish a checked desktop action without a handoff", async () => {
   const x = fixture([task, steps(click), '{"answer":"Done"}']);
@@ -239,9 +262,9 @@ test("unlimited still tries Qwen and counts Terra handoffs past ten", async () =
   await x.client.ask("Compare the charts");
   assert.deepEqual(x.events, ["qwen", "codex", "frame", "saved", "turn"]);
   assert.ok(status.includes("ChatGPT Terra · 11 today"));
-  const y = fixture([question, "Blue"], { config: prefs });
+  const y = fixture(["Blue"], { config: prefs });
   await y.client.ask("What colour is the icon?");
-  assert.deepEqual(y.events, ["qwen", "frame", "qwen"]);
+  assert.deepEqual(y.events, ["frame", "qwen"]);
   assert.deepEqual(y.done, ["Blue"]);
 });
 test("unlimited usage survives a change to a finite limit and resets at midnight", () => {

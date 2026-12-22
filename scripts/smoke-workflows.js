@@ -38,6 +38,7 @@ module.exports = async function testReplay({ bar, driver, send, check }) {
     focus: driver.focus,
     isFocused: bar.isFocused,
     map: Guard.prototype.map,
+    focused: Guard.prototype.focused,
     send: bar.webContents.send,
     cursor: screen.getCursorScreenPoint,
     cursorPixels: driver.cursorPixels,
@@ -53,6 +54,18 @@ module.exports = async function testReplay({ bar, driver, send, check }) {
     };
     driver.move = () => assert.fail("unexpected pointer movement");
     Guard.prototype.map = async () => [];
+    // The page and pointer in this scenario are simulated. Give the page a
+    // window on the main display too, independent of the runner's real focus.
+    if (process.platform === "darwin" && screen.getAllDisplays().length > 1) {
+      Guard.prototype.focused = async function () {
+        return {
+          ...this.hands(),
+          window: "synthetic-page",
+          frame: { x: 0, y: 0, w: 1000, h: 1000 },
+          field: { id: "page", x: 10, y: 10, w: 970, h: 970 },
+        };
+      };
+    }
     if (process.platform === "darwin")
       systemPreferences.isTrustedAccessibilityClient = () => true;
     // Move during the first scroll's result check. Starting a new action
@@ -141,6 +154,7 @@ module.exports = async function testReplay({ bar, driver, send, check }) {
     driver.focus = original.focus;
     bar.isFocused = original.isFocused;
     Guard.prototype.map = original.map;
+    Guard.prototype.focused = original.focused;
     screen.getCursorScreenPoint = original.cursor;
     if (process.platform === "win32")
       driver.cursorPixels = original.cursorPixels;

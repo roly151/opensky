@@ -55,9 +55,14 @@ function wantedWidth() {
   );
 }
 function resize(width, height) {
-  if (width === size.width && height === size.height) return;
-  size = { width, height };
-  sky.send("resize", width, height);
+  const free =
+    $("settings").hidden &&
+    $("sheet").hidden &&
+    (mode === "idle" || mode === "listening");
+  if (width === size.width && height === size.height && size.free === free)
+    return;
+  size = { width, height, free };
+  sky.send("resize", width, height, free);
 }
 function fit() {
   setRoom();

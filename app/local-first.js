@@ -46,6 +46,18 @@ class LocalFirst extends LocalVision {
   }
   // The initial complexity check receives only the user’s words.
   async classify(text, signal) {
+    // An explicit request to read one visible fact cannot send input. Let
+    // Qwen see the image directly instead of first evicting its image cache
+    // with a separate text-only classification.
+    if (
+      /^what (?:number|word|text|label|colou?r|value|title|time|date) (?:is|appears|does) [^?!.\n]{1,100}\??$/i.test(
+        text.trim(),
+      ) &&
+      !/\b(?:then|and|compare|explain|click|type|open|select|press)\b/i.test(
+        text,
+      )
+    )
+      return "question";
     const value = await this.complete(
       [
         {

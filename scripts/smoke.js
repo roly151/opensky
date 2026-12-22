@@ -533,6 +533,51 @@ app
       console.log(
         "The screen selection is explicit and lasts only for this run",
       );
+      const other = screen.getAllDisplays().find((d) => d.id !== main.id);
+      if (process.platform === "darwin" && other) {
+        const cursor = screen.getCursorScreenPoint;
+        const resting = bar.getBounds();
+        const display = () => screen.getDisplayMatching(bar.getBounds()).id;
+        const follow = row("Follow pointer");
+        try {
+          // Move only the mock pointer. Exercise the actual Electron panel
+          // and the two different display scale factors without sending input.
+          screen.getCursorScreenPoint = () => ({
+            x: other.bounds.x + 80,
+            y: other.bounds.y + 90,
+          });
+          await check(`!!${follow}`);
+          await run(`${follow}.click()`);
+          await check('prefs.followPointer === true && page === "more"');
+          assert.equal(saved().followPointer, true);
+          await run("closeSettings()");
+          await until(
+            () => display() === other.id,
+            "idle pill on second screen",
+          );
+          await open("more");
+          screen.getCursorScreenPoint = () => ({
+            x: main.bounds.x + 80,
+            y: main.bounds.y + 90,
+          });
+          await wait(400);
+          assert.equal(display(), other.id, "settings stay put");
+          await run("closeSettings()");
+          await until(
+            () => display() === main.id,
+            "idle pill back on main screen",
+          );
+          await open("more");
+          await run(`${follow}.click()`);
+          await check("prefs.followPointer === false");
+          console.log(
+            "Follow pointer moved the idle pill to both displays and kept Settings still",
+          );
+        } finally {
+          screen.getCursorScreenPoint = cursor;
+          bar.setBounds(resting);
+        }
+      }
     }
     await run('sky.invoke("set", "pointerMode", "controller")');
     await check('prefs.pointerMode === "controller"');

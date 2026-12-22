@@ -138,7 +138,8 @@ const {
 } = require("./controls/review");
 const { paste } = require("./paste");
 const { portalDisplay, portalSource, relaunchX11 } = require("./gnome");
-const { createShare, WorkScreen } = require("./share");
+const { createShare, WorkScreen, PillFollower } = require("./share");
+const { buttonLabel, exactButton, initialFocus } = require("./local-target");
 const { Login, LOGIN_FLAG } = require("./login");
 const {
   pointerMode,
@@ -684,6 +685,8 @@ function write(next) {
 // The text of a setting's window never decides more than that setting.
 function change(name, value) {
   if (!linux && name === "workScreen") {
+    if (mac && config.followPointer)
+      throw Error("Turn off Follow pointer first.");
     workScreen.choose(value);
     // Discard the old stream, pending shares, context and any Carry on.
     stop();
@@ -692,6 +695,8 @@ function change(name, value) {
     return settings();
   }
   const next = setOption(config, name, value);
+  if (name === "followPointer" && (!mac || windowOnly.active))
+    throw Error("Use Follow pointer on a Mac with One window only off.");
   if (name === "localFirst" && value) {
     if (!localFirst.active(next) || !onDevice?.complete())
       throw Error("Download Qwen under Switch, then select GPT-6.1 Terra.");
@@ -704,7 +709,12 @@ function change(name, value) {
   if (name === "autoListen" && value && config.voice === false)
     throw Error("Turn on Voice first.");
   write(next);
-  if (name === "oneWindow" || name === "shareControls") request = undefined;
+  if (
+    name === "oneWindow" ||
+    name === "shareControls" ||
+    name === "followPointer"
+  )
+    request = undefined;
   if (name === "automaticUpdates") updates.schedule(value);
   if (name === "show") applyPresence();
   // These shape a session, so the next request starts a new one.
@@ -718,6 +728,7 @@ function change(name, value) {
       "terraLimit",
       "voice",
       "shareControls",
+      "followPointer",
       "oneWindow",
     ].includes(name)
   )
@@ -769,6 +780,7 @@ function settings() {
     shortcutFixed: !!driver.gnome,
     show: config.show || "both",
     screens: linux || windowOnly.active ? [] : workScreen.options(),
+    followPointer: mac && config.followPointer === true && !windowOnly.active,
     oneWindow: windowOnly.active,
     windowSupported,
     startAtLogin: loginStatus.enabled,
@@ -1188,6 +1200,65 @@ setupHandler("testAccess", async (event) => {
   }
 });
 const layout = new BarBounds();
+const pillFollower = new PillFollower();
+let freePill = false;
+const following = () =>
+  mac && config.followPointer === true && !windowOnly.active;
+function movePill(display) {
+  const current = bar.getBounds();
+  if (screen.getDisplayMatching(current).id === display.id) return;
+  const { width, height } = current;
+  bar.setBounds(layout.place(display.workArea, null, { width, height }));
+}
+function previewPointer(immediate = false) {
+  if (
+    !following() ||
+    !barReady ||
+    !bar ||
+    bar.isDestroyed() ||
+    busy ||
+    reviewing() ||
+    lesson ||
+    numbers.active ||
+    setup?.active ||
+    (voice && !localFirst.active(config)) ||
+    (!immediate && (!freePill || !bar.isVisible() || driver.pressing()))
+  )
+    return pillFollower.sample(false);
+  try {
+    const display = workScreen.underPointer();
+    if (pillFollower.sample(true, display.id) || immediate) movePill(display);
+  } catch {
+    pillFollower.sample(false);
+  }
+}
+// Only a fresh request may select a screen. Retrying or continuing an
+// existing operation keeps its original target, even if the mouse moved.
+function pickDisplay(kind = "typed") {
+  if (!following() || lesson) return true;
+  try {
+    const changed = workScreen.follow();
+    if (changed) {
+      request = undefined;
+      if (kind === "speech") {
+        // Local speech has interrupted the previous turn. Release the old
+        // picture and its context, keeping only the local microphone open.
+        sharing.end();
+        ui("release");
+        numbers.clear();
+        shortcuts.reset();
+        clearOverlay();
+        if (live) live.history = [];
+      } else stop("", kind === "microphone");
+    }
+    movePill(workScreen.display());
+    return true;
+  } catch {
+    request = undefined;
+    stop("Paused · Move the pointer onto one screen and ask again.");
+    return false;
+  }
+}
 function position(size) {
   const bounds = bar.getBounds();
   const next = layout.fit(screen, bounds, size);
@@ -1254,6 +1325,7 @@ function choose(id) {
 // the way, or opening it for something else, doesn't.
 async function show({ listen = true } = {}) {
   if (!bar || bar.isDestroyed()) return;
+  if (!bar.isVisible() || freePill) previewPointer(true);
   const opened =
     listen && !bar.isVisible() && !visibility?.parked && !setup?.active;
   visibility?.cancelFocus?.();
@@ -1462,7 +1534,7 @@ function cancel({ keepWarm = true } = {}) {
   ui("cancel");
   if (!numbers.active) clearOverlay();
 }
-function stop(message = "") {
+function stop(message = "", openingMicrophone = false) {
   const blocked = message && guard.blocked && guard.reason;
   windowOnly.clear();
   candidate = undefined;
@@ -1485,7 +1557,8 @@ function stop(message = "") {
   visibility?.restore(false);
   presence?.setToolTip("Opensky");
   globalShortcut.unregister("Escape");
-  ui("reset");
+  // Reset would invalidate startVoice's pending microphone request.
+  ui(openingMicrophone ? "release" : "reset");
   if (blocked) {
     request = null;
     end("notice", unsure(tr, blocked, false));
@@ -1926,6 +1999,30 @@ async function keyboardTarget(signal, check, expected) {
 // can't wait for a cold reader, but an input must get a fresh answer. Pausing
 // immediately would close the new reader on every attempt to carry on.
 async function screenForInput(signal) {
+  if (mac && following() && performance.now() - handedBack < 500) {
+    const version = barFocusVersion;
+    const before = guard.hands();
+    const window = frontWindow();
+    return initialFocus(
+      () => guard.otherScreen(),
+      signal,
+      async () => {
+        if (!window || window.endsWith(":0")) return false;
+        await delay(55);
+        signal.throwIfAborted();
+        const now = guard.hands();
+        return (
+          !bar.isFocused() &&
+          version === barFocusVersion &&
+          before.clicks === now.clicks &&
+          before.strokes === now.strokes &&
+          !driver.pressing() &&
+          !driver.typing() &&
+          window === frontWindow()
+        );
+      },
+    );
+  }
   const starting = windows && guard.access.warm?.(signal);
   if (!starting) return guard.otherScreen();
   const version = barFocusVersion;
@@ -2485,6 +2582,25 @@ function connect() {
       : {}),
     ...(localFirst.active(config)
       ? {
+          beginSpeech: () => pickDisplay("speech"),
+          localButton: async (text, signal) => {
+            if (!mac || windowOnly.active || request?.readOnly || lesson)
+              return false;
+            const label = buttonLabel(text);
+            if (!label) return false;
+            prepare();
+            await settled;
+            await rested();
+            signal.throwIfAborted();
+            const items = await guard.map({ named: true });
+            signal.throwIfAborted();
+            const button = exactButton(items, label);
+            if (!button) return false;
+            await guard.select(button);
+            signal.throwIfAborted();
+            await act([{ action: "click", x: button.x, y: button.y }]);
+            return true;
+          },
           budget: {
             read: () => localFirst.meter(config),
             reserve: () => {
@@ -2656,7 +2772,7 @@ const links = {
 handle("getKey", (id) => {
   if (Object.hasOwn(links, id)) return shell.openExternal(links[id]);
 });
-ipcMain.on("resize", (event, width, height) => {
+ipcMain.on("resize", (event, width, height, free) => {
   if (
     !bar ||
     bar.isDestroyed() ||
@@ -2665,6 +2781,7 @@ ipcMain.on("resize", (event, width, height) => {
     !Number.isFinite(height)
   )
     return;
+  freePill = free === true;
   position({ width, height });
 });
 ipcMain.on("stop", (event, reason) => {
@@ -2705,6 +2822,7 @@ ipcMain.handle("voice", async (event, automatic = false, trialId) => {
     }
     return { capture: false, rate: 16000 };
   }
+  if (!pickDisplay("microphone")) return;
   const requested = epoch;
   try {
     return await startListening(requested, automatic === true);
@@ -2791,7 +2909,10 @@ async function startListening(requested, automatic) {
   ui("busy", false);
   presence?.setToolTip(listeningTip());
   watchEscape();
-  return { capture: !compositor, rate: client.rate || 24000 };
+  return {
+    capture: !compositor && !(following() && localFirst.active(config)),
+    rate: client.rate || 24000,
+  };
 }
 // Prepare the local CLI during typing. No microphone, frames or prompt are sent.
 ipcMain.on("warm", () => {
@@ -3135,6 +3256,7 @@ ipcMain.on("command", (event, input, editor) => {
     }
     return runBrowser(command);
   }
+  if (!pickDisplay()) return;
   rememberRequest(input);
   return run(input, request.number);
 });
@@ -3273,6 +3395,27 @@ async function run(input, command) {
       if (token !== epoch) return;
       await windowOnly.verify();
       if (token !== epoch) return;
+    }
+    // The panel can still be resigning focus when macOS delivers Enter.
+    // Wait only for that existing handoff, never past a new focus event.
+    if (
+      following() &&
+      !step &&
+      !saved &&
+      bar.isFocused() &&
+      performance.now() - handedBack < 150
+    ) {
+      for (let i = 0; i < 4 && bar.isFocused(); i++) {
+        await delay(20);
+        if (token !== epoch) return;
+        if (
+          focusVersion !== barFocusVersion ||
+          driver.typing() ||
+          driver.pressing()
+        )
+          throw Error("Paused · You took control");
+      }
+      if (bar.isFocused()) throw Error(needsFocus);
     }
     if (saved) {
       await delay(35);
@@ -3445,6 +3588,11 @@ else
     bar.on("focus", barFocused);
     bar.webContents.on("before-input-event", (_, input) => barTyped(input));
     bar.setBounds(layout.place(primary().workArea, null));
+    if (mac) {
+      const timer = setInterval(previewPointer, 125);
+      timer.unref();
+      bar.once("closed", () => clearInterval(timer));
+    }
     if (process.platform === "win32")
       stopActiveWatch = watchActiveWindow(bar, () => {
         if (!setup?.coach?.isFocused()) previous = driver.active();

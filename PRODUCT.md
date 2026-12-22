@@ -523,7 +523,11 @@ Your AI needs to see the screen to help with it. Opensky takes a picture of the 
 
 On ChatGPT, OpenAI Responses, compatible gateways and local vision connections that use desktop tools, the model can request a close-up for a small target. Opensky crops the original pixels before reducing the size. A close-up can reveal finer text and cost another model request. Live video keeps its usual framing.
 
-On a Mac or Windows with multiple displays, choose **Settings → More → Screen to share until you quit**. For example, put a video editor in the middle of the second screen, select that screen and ask Opensky to press Play while you type on the first. Changing screens ends the current session. Moving your mouse or clicking another app never switches the shared display.
+On a Mac or Windows with multiple displays, choose **Settings → More → Screen to share until you quit**. For example, put a video editor in the middle of the second screen, select that screen and ask Opensky to press Play while you type on the first. Changing screens ends the current session. With a fixed screen, moving your mouse or clicking another app leaves the choice alone.
+
+On a Mac you can turn on **Settings → More → Follow pointer**. The idle command bar follows your pointer after a brief pause. When you submit a request or start speaking to local Qwen, Opensky locks the display for that request, including reviews, retries and any automatic Terra fallback. Moving the pointer alone never starts a capture. A new request on another display discards the previous picture and conversation. Click inside the intended window before asking Opensky to type. **One window only** takes precedence. Turn off Follow pointer to pick a fixed screen again.
+
+With Qwen first, a simple “Click Add one” can go directly to one verified, visible button in the active window using the normal input checks. Questions about a single visible fact can go straight to Qwen vision. A failed local input is never retried through Terra.
 
 On Windows, the first command after choosing a screen or pressing **Carry on** can take a moment while Opensky checks which window has the keyboard. If it can’t confirm the target, it pauses. A command at your pointer, such as “click” or “scroll down”, must still be on the shared screen when it runs.
 
@@ -531,7 +535,7 @@ On Windows, the first command after choosing a screen or pressing **Carry on** c
 
 | Rule | What must stay true |
 | --- | --- |
-| **SEE-1** | Opensky shares one screen. The main screen is the default on Mac and Windows. Choosing another lasts until you quit. If the chosen screen goes away, sharing stops until you choose again. GNOME uses its own screen chooser. |
+| **SEE-1** | Opensky shares one screen. The main screen is the default on Mac and Windows. A fixed choice lasts until you quit. On Mac, Follow pointer remembers the mode and chooses a display for each new request. Loss of the selected display stops active sharing. GNOME uses its own screen chooser. |
 | **SEE-2** | Without a live conversation, a picture goes to the AI only when you ask for something and while that request runs. |
 | **SEE-3** | A live conversation keeps sharing while it listens, even when you’re quiet. Opensky says so before it starts, and Stop ends it. |
 | **SEE-4** | Pictures for the AI are never saved to disk by Opensky. |

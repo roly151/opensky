@@ -10,6 +10,7 @@ const options = {
   autoListen: flag,
   localVoice: flag,
   localFirst: flag,
+  followPointer: flag,
   terraLimit: validTerraLimit,
   slow: flag,
   shareControls: flag,

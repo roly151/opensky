@@ -34,6 +34,28 @@ class WorkScreen {
     this.id = this.all().length > 1 ? id : undefined;
     this.disconnected = false;
   }
+  // Sample exactly once per new request. Both the cursor and the display
+  // bounds are logical coordinates, including on mixed Retina/1x setups.
+  underPointer() {
+    const { x, y } = this.screen.getCursorScreenPoint();
+    const displays = this.all();
+    const matches = displays.filter(
+      ({ bounds: b }) =>
+        x >= b.x && y >= b.y && x < b.x + b.width && y < b.y + b.height,
+    );
+    if (matches.length !== 1 || !this.unique(matches[0].id, displays))
+      throw Error(missing);
+    return matches[0];
+  }
+  follow() {
+    const { id } = this.underPointer();
+    const changed =
+      this.disconnected ||
+      id !== (this.id ?? this.screen.getPrimaryDisplay().id);
+    this.id = id;
+    this.disconnected = false;
+    return !!changed;
+  }
   removed(id) {
     // Even if the OS reuses the ID, don't share a replacement unasked.
     if (this.id != null && this.id === id) this.disconnected = true;
@@ -53,6 +75,20 @@ class WorkScreen {
     if (sources.length === 1 && !sources[0].display_id && this.all().length > 1)
       return null;
     return primarySource(sources, id, number);
+  }
+}
+
+// The idle pill previews a screen, but never changes the capture target.
+// Require two consecutive samples on the same display to avoid edge jitter.
+class PillFollower {
+  sample(allowed, target) {
+    if (!allowed) {
+      this.pending = undefined;
+      return false;
+    }
+    const stable = this.pending === target;
+    this.pending = target;
+    return stable;
   }
 }
 
@@ -91,4 +127,4 @@ function createShare(find) {
   };
 }
 
-module.exports = { createShare, primarySource, WorkScreen };
+module.exports = { createShare, primarySource, WorkScreen, PillFollower };

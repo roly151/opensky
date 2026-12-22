@@ -614,9 +614,20 @@ const pages = {
         tr("Instructions"),
         tr("How Opensky should work with you"),
       ),
-      prefs.screens?.length > 0 &&
+      prefs.platform === "darwin" &&
+        !prefs.oneWindow &&
+        (prefs.screens?.length > 0 || prefs.followPointer) &&
+        toggles(
+          "Follow pointer",
+          "Use the screen under your mouse when each request starts. ChatGPT can see that screen on fallback.",
+          prefs.followPointer,
+          attempt((on) => set("followPointer", on)),
+        ),
+      !prefs.followPointer &&
+        prefs.screens?.length > 0 &&
         h(".lab", null, tr("Screen to share until you quit")),
-      prefs.screens?.length > 0 &&
+      !prefs.followPointer &&
+        prefs.screens?.length > 0 &&
         choices(
           tr("Screen to share until you quit"),
           prefs.screens.map(({ id, main, label, width, height }, i) => ({
